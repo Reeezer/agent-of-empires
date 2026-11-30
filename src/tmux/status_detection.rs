@@ -1257,6 +1257,40 @@ path: /workspace/secrets.env
     }
 
     #[test]
+    fn claude_compaction_leaves_the_status_alone() {
+        for status_line in [
+            "· Compacting conversation… (14s · ↓ 1.4k tokens)",
+            "✳ Running SessionStart hooks… (running SessionStart hooks… 0/3 · 14s · ↑ 1.4k tokens)",
+        ] {
+            let pane = format!(
+                "\
+✻ Baked for 3s\n\
+❯ /compact\n\
+{status_line}\n\
+  ⎿  Tip: Say \"fan out subagents\" and Claude sends a team.\n\
+                                    tmux focus-events off · add 'set -g focus-events on' to reattach\n\
+──────────────────────────────\n\
+❯ \n\
+──────────────────────────────\n\
+  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt"
+            );
+            assert!(
+                claude_rule_matches("interrupt_hint", &pane),
+                "the footer alone would read as a running turn: {status_line}"
+            );
+            let screen = strip_ansi(&pane);
+            let detection =
+                super::super::detect::detect("claude", &screen, &Observation::new("", None, true))
+                    .expect("claude has a manifest");
+            assert_eq!(
+                (detection.rule, detection.status),
+                ("compacting", None),
+                "{status_line}"
+            );
+        }
+    }
+
+    #[test]
     fn test_detect_claude_status_running_on_abbreviated_token_counter() {
         let long_turn_pane = "\
 ● Clippy clean on both; waiting on the base-commit control.\n\
@@ -1662,12 +1696,6 @@ What should Claude do instead?\n❯\n  ? for shortcuts",
 ❯ \n\
 ──────────────────────────────\n\
   ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt · ← for agents",
-                // running during compaction
-                "\
-✢ Compacting conversation… (17s)\n\
-❯ \n\
-  ⏵⏵ auto mode on (shift+tab to cycle) · esc\n\
-  to interrupt · ← for agents",
                 // running with wrapped interrupt hint
                 "\
 ❯ \n\

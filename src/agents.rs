@@ -428,10 +428,12 @@ const fn sidecar(name: &'static str, status: HookStatus) -> SidecarHookEvent {
 /// `Notification`/`idle_prompt` and `StopFailure` backstop `Stop`, which misses API-error and
 /// interrupted turn ends. `waiting_tools` marks `AskUserQuestion` as waiting until `PostToolUse`.
 const CLAUDE_HOOK_EVENTS: &[HookEvent] = &[
+    // Not `compact`: auto compaction would rewrite the id file, which reads as a new prompt and
+    // ends the session's wait mark.
     HookEvent {
         status: None,
         identity_field: Some(HookIdentityField::SessionId),
-        ..hook("SessionStart", HookStatus::Idle)
+        ..matched_hook("SessionStart", "startup|resume|clear", HookStatus::Idle)
     },
     HookEvent {
         waiting_tools: &["AskUserQuestion"],

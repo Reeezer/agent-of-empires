@@ -308,6 +308,11 @@ mod tests {
             }
         }
 
+        assert_eq!(
+            hooks["SessionStart"][0]["matcher"], "startup|resume|clear",
+            "a compaction must not republish the session id"
+        );
+
         let post = hooks["PostToolUse"].as_array().unwrap();
         assert_eq!(post.len(), 1);
         assert_eq!(post[0]["matcher"], "AskUserQuestion");
