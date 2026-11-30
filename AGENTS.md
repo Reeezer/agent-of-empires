@@ -21,6 +21,7 @@ on the same upstream version. Run `python3 scripts/test-macos-install.py`,
 `cargo fmt --all --check`, `cargo clippy --locked -- -D warnings` and
 `cargo nextest run --locked --no-fail-fast` and `cargo test --locked --doc`.
 Use the same per-test process isolation as upstream CI. Verify the dashboard with isolated sample data.
+Check the cost display with `npm_config_cache` pointing to an empty folder too, as on a new Mac.
 
 Validate a change locally before building it for GitHub: show it in a local
 `dev-release` build, wait for the owner's go-ahead, then publish.

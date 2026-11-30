@@ -4,9 +4,11 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use chrono::{Local, NaiveDate};
 use serde::Deserialize;
 
 use crate::session::Instance;
@@ -15,6 +17,7 @@ use crate::tui::worker::Worker;
 
 const REFRESH_INTERVAL: Duration = Duration::from_secs(2);
 const COST_INTERVAL: Duration = Duration::from_secs(15);
+const DOWNLOAD_INTERVAL: Duration = Duration::from_secs(300);
 const TRANSCRIPT_TAIL_BYTES: u64 = 1 << 20;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,6 +29,7 @@ struct Request {
     profile: String,
     store: Option<PathBuf>,
     sandboxed: bool,
+    trashed: bool,
 }
 
 impl Request {
@@ -58,6 +62,7 @@ impl Request {
             profile: instance.effective_profile(),
             store,
             sandboxed: instance.is_sandboxed(),
+            trashed: instance.trashed_at.is_some(),
         })
     }
 
@@ -92,7 +97,14 @@ struct Context {
     model: Option<String>,
 }
 
-type Snapshots = HashMap<String, (Request, Option<f64>, Context)>;
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Cost {
+    total: f64,
+    /// Spent since local midnight; unset when the cost before it could not be read.
+    today: Option<f64>,
+}
+
+type Snapshots = HashMap<String, (Request, Option<Cost>, Context)>;
 
 pub(super) struct UsagePoller {
     worker: Worker<Vec<Request>, Snapshots>,
@@ -148,11 +160,20 @@ impl UsagePoller {
             .filter(|tag| rendered_width(tag) < width)
             .unwrap_or_default();
         let width = width - rendered_width(&tag);
-        let cost = cost.map_or_else(|| "cost ?".into(), |cost| format!("${cost:.2}"));
-        let with_context = percent.map(|percent| format!("{cost} {percent:02}%"));
-        let label = with_context
-            .filter(|label| rendered_width(label) <= width)
-            .unwrap_or(cost);
+        let today = cost
+            .and_then(|cost| cost.today)
+            .map(|today| format!(" (+${today:.2})"))
+            .unwrap_or_default();
+        let cost = cost.map_or_else(|| "cost ?".into(), |cost| format!("${:.2}", cost.total));
+        let label = [
+            percent.map(|percent| format!("{cost}{today} {percent:02}%")),
+            Some(format!("{cost}{today}")),
+            percent.map(|percent| format!("{cost} {percent:02}%")),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|label| rendered_width(label) <= width)
+        .unwrap_or(cost);
         Some(truncate_to_width(&label, width) + &tag)
     }
 
@@ -162,7 +183,10 @@ impl UsagePoller {
             instance.id.clone(),
             (
                 Request::for_instance(instance).unwrap(),
-                Some(cost),
+                Some(Cost {
+                    total: cost,
+                    today: None,
+                }),
                 Context {
                     percent: context,
                     model: None,
@@ -218,15 +242,76 @@ impl Entry {
 }
 
 fn report(store: &Path, agent: &str) -> anyhow::Result<Report> {
+    Ok(serde_json::from_slice(&ccusage(
+        store,
+        agent,
+        &["session"],
+    )?)?)
+}
+
+fn ccusage(store: &Path, agent: &str, subcommand: &[&str]) -> anyhow::Result<Vec<u8>> {
+    ccusage_with(
+        |offline| npx(store, agent, subcommand, offline),
+        download_due,
+    )
+}
+
+/// Runs offline. A first run, a cleared npm cache or a new pin after an update finds the helper
+/// missing: download it once, and the offline runs work again.
+fn ccusage_with(
+    mut run: impl FnMut(bool) -> anyhow::Result<Output>,
+    download_due: impl FnOnce() -> bool,
+) -> anyhow::Result<Vec<u8>> {
+    let mut output = run(true)?;
+    if !output.status.success()
+        && String::from_utf8_lossy(&output.stderr).contains("ENOTCACHED")
+        && download_due()
+    {
+        output = run(false)?;
+    }
+    anyhow::ensure!(
+        output.status.success(),
+        "ccusage exited with {}: {}",
+        output.status,
+        first_lines(&output.stderr)
+    );
+    Ok(output.stdout)
+}
+
+/// Whether a download may start, at most once per `DOWNLOAD_INTERVAL`, so a machine without
+/// network does not try again on every pass.
+fn download_due() -> bool {
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    claim_download(&mut LAST.lock().unwrap_or_else(PoisonError::into_inner))
+}
+
+fn claim_download(last: &mut Option<Instant>) -> bool {
+    let due = last.is_none_or(|at| at.elapsed() >= DOWNLOAD_INTERVAL);
+    if due {
+        *last = Some(Instant::now());
+    }
+    due
+}
+
+/// The first two lines npm or ccusage printed, which name the cause.
+fn first_lines(stderr: &[u8]) -> String {
+    String::from_utf8_lossy(stderr)
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .take(2)
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// Offline unless downloading: npx asks the registry on every call otherwise, even for a cached pin.
+fn npx(store: &Path, agent: &str, subcommand: &[&str], offline: bool) -> anyhow::Result<Output> {
     let mut command = Command::new("npx");
-    command.args([
-        "--offline",
-        "--yes",
-        "ccusage@20.0.40",
-        "session",
-        "--json",
-        "--offline",
-    ]);
+    command
+        .args(offline.then_some("--offline"))
+        .args(["--yes", "ccusage@20.0.40"])
+        .args(subcommand)
+        .args(["--json", "--offline"]);
     command.env(
         if agent == "claude" {
             "CLAUDE_CONFIG_DIR"
@@ -235,15 +320,140 @@ fn report(store: &Path, agent: &str) -> anyhow::Result<Report> {
         },
         store,
     );
-    let output =
-        crate::process::run_with_timeout_process_group(&mut command, Duration::from_secs(30))?
-            .ok_or_else(|| anyhow::anyhow!("ccusage timed out"))?;
-    anyhow::ensure!(
-        output.status.success(),
-        "ccusage exited with {}",
-        output.status
-    );
-    Ok(serde_json::from_slice(&output.stdout)?)
+    crate::process::run_with_timeout_process_group(&mut command, Duration::from_secs(30))
+        .map_err(|error| anyhow::anyhow!("cannot run npx, is Node.js installed? {error}"))?
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "ccusage timed out{}",
+                if offline { "" } else { " while downloading" }
+            )
+        })
+}
+
+#[derive(Deserialize)]
+struct Daily {
+    daily: Vec<Day>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Day {
+    date: String,
+    #[serde(alias = "costUSD")]
+    total_cost: Option<f64>,
+}
+
+impl Daily {
+    fn spent_before(&self, day: NaiveDate) -> f64 {
+        let day = day.to_string();
+        self.daily
+            .iter()
+            .filter(|row| row.date < day)
+            .filter_map(|row| row.total_cost.filter(|cost| cost.is_finite()))
+            .sum()
+    }
+}
+
+/// The conversation's transcripts, including Claude's subagent ones, which carry part of its cost.
+fn transcripts(store: &Path, agent: &str, native_id: &str) -> Vec<PathBuf> {
+    if agent == "codex" {
+        return codex_rollout(store, native_id).into_iter().collect();
+    }
+    let Some(main) = claude_transcript(store, native_id) else {
+        return Vec::new();
+    };
+    let mut files = jsonl_files(&main.with_extension(""));
+    files.push(main);
+    files
+}
+
+fn jsonl_files(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .flat_map(|path| {
+            if path.is_dir() {
+                jsonl_files(&path)
+            } else if path.extension().is_some_and(|ext| ext == "jsonl") {
+                vec![path]
+            } else {
+                Vec::new()
+            }
+        })
+        .collect()
+}
+
+/// What the conversation cost before `day`. ccusage only splits a session's cost by day over
+/// a store of its own, so this copies the conversation's transcripts into one.
+fn cost_before(request: &Request, day: NaiveDate) -> anyhow::Result<f64> {
+    let store = request
+        .store()
+        .ok_or_else(|| anyhow::anyhow!("no transcript store"))?;
+    let copy = tempfile::tempdir()?;
+    for file in transcripts(&store, &request.agent, &request.native_id) {
+        let target = copy.path().join(file.strip_prefix(&store)?);
+        std::fs::create_dir_all(target.parent().unwrap_or(copy.path()))?;
+        std::fs::copy(&file, target)?;
+    }
+    let daily: Daily = serde_json::from_slice(&ccusage(
+        copy.path(),
+        &request.agent,
+        &[&request.agent, "daily"],
+    )?)?;
+    Ok(daily.spent_before(day))
+}
+
+/// Sets each cost's `today`, except in the trash. The cost before midnight never changes, so it
+/// is read once per conversation and day, a few ccusage runs at a time.
+fn add_today(
+    snapshots: &mut Snapshots,
+    day: NaiveDate,
+    before: &mut HashMap<(String, NaiveDate), Option<f64>>,
+    read_before: impl Fn(&Request, NaiveDate) -> anyhow::Result<f64> + Sync,
+) {
+    before.retain(|(_, cached), _| *cached == day);
+    let missing: Vec<&Request> = snapshots
+        .values()
+        .filter(|(request, cost, _)| {
+            cost.is_some()
+                && !request.trashed
+                && !before.contains_key(&(request.native_id.clone(), day))
+        })
+        .map(|(request, ..)| request)
+        .collect();
+    let parallel = std::thread::available_parallelism().map_or(1, usize::from);
+    let mut read = Vec::new();
+    for chunk in missing.chunks(parallel) {
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = chunk
+                .iter()
+                .map(|request| scope.spawn(|| read_before(request, day)))
+                .collect();
+            for (request, handle) in chunk.iter().zip(handles) {
+                let spent = handle.join().ok().and_then(|spent| {
+                    spent
+                        .inspect_err(|error| {
+                            tracing::warn!(target: "tui.usage", %error, "Cannot read the cost before today");
+                        })
+                        .ok()
+                });
+                read.push(((request.native_id.clone(), day), spent));
+            }
+        });
+    }
+    before.extend(read);
+    for (request, cost, _) in snapshots.values_mut() {
+        if let Some(cost) = cost {
+            cost.today = before
+                .get(&(request.native_id.clone(), day))
+                .copied()
+                .flatten()
+                .map(|before| (cost.total - before).max(0.0));
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -291,12 +501,16 @@ fn transcript_tail(path: &Path) -> Option<String> {
 /// The model in use and the share of the window the latest main-thread reply read, in percent.
 /// A `/model` newer than that reply sets the model, and a compaction newer than it sets the
 /// size, at what Claude Code recorded for it.
-fn claude_context(store: &Path, native_id: &str) -> Option<Context> {
-    let transcript = std::fs::read_dir(store.join("projects"))
+fn claude_transcript(store: &Path, native_id: &str) -> Option<PathBuf> {
+    std::fs::read_dir(store.join("projects"))
         .ok()?
         .filter_map(Result::ok)
         .map(|project| project.path().join(format!("{native_id}.jsonl")))
-        .find(|path| path.is_file())?;
+        .find(|path| path.is_file())
+}
+
+fn claude_context(store: &Path, native_id: &str) -> Option<Context> {
+    let transcript = claude_transcript(store, native_id)?;
     let mut compacted = None;
     let mut switched = None;
     let (model, tokens) = transcript_tail(&transcript)?
@@ -336,9 +550,7 @@ fn switched_model(content: &serde_json::Value) -> Option<String> {
     Some(output.split_once('`')?.0.into())
 }
 
-/// The conversation's current model, from the latest turn or settings change, and the share of the
-/// window Codex last reported it read, in percent.
-fn codex_context(store: &Path, native_id: &str) -> Option<Context> {
+fn codex_rollout(store: &Path, native_id: &str) -> Option<PathBuf> {
     let suffix = format!("-{native_id}.jsonl");
     let mut paths = vec![store.join("sessions")];
     // Rollouts live in sessions/YYYY/MM/DD/.
@@ -351,14 +563,19 @@ fn codex_context(store: &Path, native_id: &str) -> Option<Context> {
             .map(|entry| entry.path())
             .collect();
     }
-    let rollout = paths.into_iter().find(|path| {
+    paths.into_iter().find(|path| {
         path.is_file()
             && path
                 .file_name()
                 .and_then(|name| name.to_str())
                 .is_some_and(|name| name.ends_with(&suffix))
-    })?;
-    let tail = transcript_tail(&rollout)?;
+    })
+}
+
+/// The conversation's current model, from the latest turn or settings change, and the share of the
+/// window Codex last reported it read, in percent.
+fn codex_context(store: &Path, native_id: &str) -> Option<Context> {
+    let tail = transcript_tail(&codex_rollout(store, native_id)?)?;
     let lines: Vec<serde_json::Value> = tail
         .lines()
         .rev()
@@ -419,9 +636,16 @@ fn context_window(model: &str) -> u64 {
 fn collector() -> impl FnMut(Vec<Request>) -> Snapshots {
     let mut previous = Snapshots::new();
     let mut costed_at: Option<Instant> = None;
+    let mut before_today = HashMap::new();
     move |requests| {
         let reuse_costs = costed_at.is_some_and(|at| at.elapsed() < COST_INTERVAL);
-        let snapshots = collect_with(requests, report, reuse_costs.then_some(&previous));
+        let mut snapshots = collect_with(requests, report, reuse_costs.then_some(&previous));
+        add_today(
+            &mut snapshots,
+            Local::now().date_naive(),
+            &mut before_today,
+            cost_before,
+        );
         if !reuse_costs {
             costed_at = Some(Instant::now());
         }
@@ -468,7 +692,8 @@ fn collect_with(
                     .find(|entry| {
                         entry.agent == agent && entry.native_id() == Some(&request.native_id)
                     })
-                    .and_then(Entry::cost),
+                    .and_then(Entry::cost)
+                    .map(|total| Cost { total, today: None }),
             };
             let context = match agent.as_str() {
                 "claude" => claude_context(&store, &request.native_id),
@@ -580,6 +805,63 @@ mod tests {
         let mut invalid = entry("codex");
         invalid.period = "not-a-session-id".into();
         assert_eq!(invalid.native_id(), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_missing_helper_is_downloaded_when_due_and_other_failures_name_their_cause() {
+        use std::os::unix::process::ExitStatusExt;
+        let output = |code: i32, stdout: &str, stderr: &str| Output {
+            status: std::process::ExitStatus::from_raw(code << 8),
+            stdout: stdout.into(),
+            stderr: stderr.into(),
+        };
+        let uncached = || {
+            output(
+                1,
+                "",
+                "npm error code ENOTCACHED\nnpm error no cached response",
+            )
+        };
+        // Each case: the runs' outputs in order, whether a download is due, the result, and the
+        // `offline` flag of every run.
+        let cases = [
+            (vec![output(0, "costs", "")], true, Ok("costs"), vec![true]),
+            (
+                vec![uncached(), output(0, "costs", "")],
+                true,
+                Ok("costs"),
+                vec![true, false],
+            ),
+            (vec![uncached()], false, Err("ENOTCACHED"), vec![true]),
+            (vec![output(1, "", "boom")], true, Err("boom"), vec![true]),
+            (
+                vec![uncached(), output(1, "", "npm error code ECONNREFUSED")],
+                true,
+                Err("ECONNREFUSED"),
+                vec![true, false],
+            ),
+        ];
+        for (outputs, allowed, expected, expected_runs) in cases {
+            let mut outputs = outputs.into_iter();
+            let mut runs = Vec::new();
+            let result = ccusage_with(
+                |offline| {
+                    runs.push(offline);
+                    Ok(outputs.next().unwrap())
+                },
+                || allowed,
+            );
+            match expected {
+                Ok(stdout) => assert_eq!(result.unwrap(), stdout.as_bytes()),
+                Err(cause) => assert!(result.unwrap_err().to_string().contains(cause)),
+            }
+            assert_eq!(runs, expected_runs);
+        }
+
+        let mut last = None;
+        assert!(claim_download(&mut last));
+        assert!(!claim_download(&mut last));
     }
 
     #[test]
@@ -783,7 +1065,7 @@ mod tests {
             panic!("a cheap pass must not run the cost report")
         };
         let cheap = collect_with(vec![request.clone()], unreachable_report, Some(&first));
-        assert_eq!(cheap[&request.id].1, Some(4.32));
+        assert_eq!(cheap[&request.id].1.map(|cost| cost.total), Some(4.32));
 
         let other = Request {
             native_id: "another-conversation".into(),
@@ -791,6 +1073,139 @@ mod tests {
         };
         let cheap = collect_with(vec![other], unreachable_report, Some(&first));
         assert_eq!(cheap[&request.id].1, None);
+    }
+
+    fn first_pass(instance: &Instance) -> Snapshots {
+        collect_with(
+            vec![Request::for_instance(instance).unwrap()],
+            |_, _| {
+                Ok(Report {
+                    session: vec![entry("claude")],
+                })
+            },
+            None,
+        )
+    }
+
+    #[test]
+    fn today_is_what_the_conversation_cost_since_midnight_and_read_once_a_day() {
+        let root = tempfile::tempdir().unwrap();
+        let instance = instance(root.path(), "claude");
+        let id = instance.id.clone();
+        let monday = NaiveDate::from_ymd_opt(2026, 11, 23).unwrap();
+        let reads = std::sync::atomic::AtomicUsize::new(0);
+        let mut before = HashMap::new();
+        let mut today = |day, spent: anyhow::Result<f64>| {
+            let spent = std::sync::Mutex::new(Some(spent));
+            let mut snapshots = first_pass(&instance);
+            add_today(&mut snapshots, day, &mut before, |_, _| {
+                reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                spent.lock().unwrap().take().unwrap()
+            });
+            snapshots[&id]
+                .1
+                .unwrap()
+                .today
+                .map(|cents| (cents * 100.0).round())
+        };
+        let tuesday = monday.succ_opt().unwrap();
+        let reads_after = |count| {
+            assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), count);
+        };
+        assert_eq!(today(monday, Ok(1.5)), Some(282.0));
+        reads_after(1);
+        assert_eq!(today(monday, Ok(9.0)), Some(282.0));
+        reads_after(1);
+        assert_eq!(today(tuesday, Ok(4.0)), Some(32.0));
+        reads_after(2);
+        // Begun today: all of it is today's. Unreadable: unknown. Neither is read again.
+        for (offset, (spent, expected)) in [
+            (Ok(0.0), Some(432.0)),
+            (Err(anyhow::anyhow!("ccusage failed")), None),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let day = tuesday + chrono::Days::new(offset as u64 + 1);
+            assert_eq!(today(day, spent), expected);
+            assert_eq!(today(day, Ok(1.0)), expected);
+        }
+        reads_after(4);
+        let mut trashed = instance.clone();
+        trashed.trash();
+        let mut snapshots = first_pass(&trashed);
+        add_today(
+            &mut snapshots,
+            tuesday + chrono::Days::new(9),
+            &mut before,
+            |_, _| panic!("a trashed row needs no split"),
+        );
+        assert_eq!(snapshots[&id].1.unwrap().today, None);
+    }
+
+    #[test]
+    fn label_shows_today_beside_the_total_and_drops_the_percent_first() {
+        let root = tempfile::tempdir().unwrap();
+        let instance = instance(root.path(), "claude");
+        let mut poller = UsagePoller::new();
+        poller.snapshots = first_pass(&instance);
+        let (_, cost, context) = poller.snapshots.get_mut(&instance.id).unwrap();
+        cost.as_mut().unwrap().today = Some(1.25);
+        context.percent = Some(46);
+        for (width, label) in [
+            (80, "$4.32 (+$1.25) 46%"),
+            (17, "$4.32 (+$1.25)"),
+            (13, "$4.32 46%"),
+            (8, "$4.32"),
+        ] {
+            assert_eq!(poller.label(&instance, width).unwrap(), label, "{width}");
+        }
+    }
+
+    #[test]
+    fn daily_report_sums_the_days_before_a_day_for_both_agents() {
+        let daily: Daily = serde_json::from_value(serde_json::json!({"daily":[
+            {"date":"2026-11-21","totalCost":1.5},
+            {"date":"2026-11-22","costUSD":2.0},
+            {"date":"2026-11-23","totalCost":30.0},
+            {"date":"2026-11-20"}
+        ]}))
+        .unwrap();
+        let day = NaiveDate::from_ymd_opt(2026, 11, 23).unwrap();
+        assert_eq!(daily.spent_before(day), 3.5);
+        assert_eq!(daily.spent_before(day.pred_opt().unwrap()), 1.5);
+    }
+
+    #[test]
+    fn transcripts_include_claude_subagents_and_the_codex_rollout() {
+        let root = tempfile::tempdir().unwrap();
+        let project = root.path().join("projects/-tmp-project");
+        let subagents = project.join(SID).join("subagents");
+        std::fs::create_dir_all(&subagents).unwrap();
+        std::fs::create_dir_all(project.join(SID).join("tool-results")).unwrap();
+        for file in [
+            project.join(format!("{SID}.jsonl")),
+            subagents.join("agent-1.jsonl"),
+            project.join(SID).join("tool-results/output.txt"),
+            project.join("another-conversation.jsonl"),
+        ] {
+            std::fs::write(file, "").unwrap();
+        }
+        let mut found = transcripts(root.path(), "claude", SID);
+        let mut expected = vec![
+            subagents.join("agent-1.jsonl"),
+            project.join(format!("{SID}.jsonl")),
+        ];
+        found.sort();
+        expected.sort();
+        assert_eq!(found, expected);
+        assert!(transcripts(root.path(), "claude", "other-conversation").is_empty());
+
+        let day = root.path().join("sessions/2026/10/22");
+        std::fs::create_dir_all(&day).unwrap();
+        let rollout = day.join(format!("rollout-2026-10-22T09-00-00-{SID}.jsonl"));
+        std::fs::write(&rollout, "").unwrap();
+        assert_eq!(transcripts(root.path(), "codex", SID), [rollout]);
     }
 
     #[test]
