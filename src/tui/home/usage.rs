@@ -1,6 +1,7 @@
 //! Local session cost snapshots for the sidebar.
 
 use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -304,9 +305,72 @@ fn first_lines(stderr: &[u8]) -> String {
         .join("; ")
 }
 
+/// The folders a Node install usually puts `npx` in. The dashboard often runs in a tmux server
+/// started without the shell's PATH, and nvm, fnm and Volta add theirs in `.zshrc` only.
+fn node_folders(home: &Path, nvm_dir: Option<PathBuf>) -> Vec<PathBuf> {
+    // Newest first, by version number: as text, v9 would sort after v22.
+    let versioned = |root: PathBuf, tail: &str| {
+        let mut found: Vec<_> = std::fs::read_dir(root)
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .filter_map(|entry| {
+                let name = entry.file_name().into_string().ok()?;
+                let mut parts = name.strip_prefix('v')?.splitn(3, '.');
+                let mut number = || parts.next()?.parse::<u32>().ok();
+                Some(((number()?, number()?, number()?), entry.path().join(tail)))
+            })
+            .collect();
+        found.sort_by_key(|(version, _)| std::cmp::Reverse(*version));
+        found.into_iter().map(|(_, dir)| dir)
+    };
+    let nvm = nvm_dir.unwrap_or_else(|| home.join(".nvm"));
+    [
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/usr/local/bin"),
+        home.join(".volta/bin"),
+    ]
+    .into_iter()
+    .chain(versioned(nvm.join("versions/node"), "bin"))
+    .chain(versioned(
+        home.join("Library/Application Support/fnm/node-versions"),
+        "installation/bin",
+    ))
+    .chain(versioned(
+        home.join(".local/share/fnm/node-versions"),
+        "installation/bin",
+    ))
+    .collect()
+}
+
+fn find_npx(path: &OsStr, folders: Vec<PathBuf>) -> Option<PathBuf> {
+    let dirs = std::env::split_paths(path).chain(folders);
+    which::which_in("npx", std::env::join_paths(dirs).ok(), "/").ok()
+}
+
 /// Offline unless downloading: npx asks the registry on every call otherwise, even for a cached pin.
 fn npx(store: &Path, agent: &str, subcommand: &[&str], offline: bool) -> anyhow::Result<Output> {
-    let mut command = Command::new("npx");
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let npx = dirs::home_dir()
+        .and_then(|home| {
+            let folders = node_folders(&home, std::env::var_os("NVM_DIR").map(PathBuf::from));
+            find_npx(&path, folders)
+        })
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "cannot find npx on PATH or in the usual Node folders, is Node.js installed?"
+            )
+        })?;
+    let mut command = Command::new(&npx);
+    // npx starts `node` through PATH, so the folder it was found in must be on it.
+    let with_its_dir = npx
+        .parent()
+        .map(Path::to_path_buf)
+        .into_iter()
+        .chain(std::env::split_paths(&path));
+    if let Ok(joined) = std::env::join_paths(with_its_dir) {
+        command.env("PATH", joined);
+    }
     command
         .args(offline.then_some("--offline"))
         .args(["--yes", "ccusage@20.0.40"])
@@ -710,6 +774,53 @@ fn collect_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn executable(path: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[test]
+    fn npx_is_found_on_path_or_in_the_folders_nvm_and_fnm_use() {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path();
+        for version in ["v9.11.2", "v22.20.0", "v20.5.1"] {
+            executable(&home.join(format!(".nvm/versions/node/{version}/bin/npx")));
+        }
+        executable(&home.join(".local/share/fnm/node-versions/v24.1.0/installation/bin/npx"));
+        let folders = node_folders(home, None);
+        let mine: Vec<_> = folders.iter().filter(|dir| dir.starts_with(home)).collect();
+        assert_eq!(
+            mine,
+            [
+                home.join(".volta/bin"),
+                home.join(".nvm/versions/node/v22.20.0/bin"),
+                home.join(".nvm/versions/node/v20.5.1/bin"),
+                home.join(".nvm/versions/node/v9.11.2/bin"),
+                home.join(".local/share/fnm/node-versions/v24.1.0/installation/bin"),
+            ]
+            .iter()
+            .collect::<Vec<_>>(),
+            "newest by number, nvm before fnm"
+        );
+
+        let nowhere = OsStr::new("/nonexistent");
+        assert_eq!(find_npx(nowhere, Vec::new()), None, "no Node at all");
+        assert_eq!(
+            find_npx(nowhere, mine.into_iter().cloned().collect()),
+            Some(home.join(".nvm/versions/node/v22.20.0/bin/npx")),
+            "an nvm Node that PATH lacks"
+        );
+        let on_path = home.join("bin");
+        executable(&on_path.join("npx"));
+        assert_eq!(
+            find_npx(on_path.as_os_str(), folders),
+            Some(on_path.join("npx")),
+            "PATH comes first"
+        );
+    }
 
     const SID: &str = "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa";
 
