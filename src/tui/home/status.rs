@@ -60,9 +60,10 @@ impl HomeView {
             .values()
             .filter(|inst| {
                 inst.waiting_on_others_since.is_some_and(|since| {
-                    crate::hooks::read_hook_prompt_time(&inst.id).is_some_and(|prompted| {
-                        chrono::DateTime::<chrono::Utc>::from(prompted) > since
-                    })
+                    inst.mark_ends_with_work()
+                        && crate::hooks::read_hook_prompt_time(&inst.id).is_some_and(|prompted| {
+                            chrono::DateTime::<chrono::Utc>::from(prompted) > since
+                        })
                 })
             })
             .map(|inst| inst.id.clone())
@@ -662,7 +663,7 @@ impl HomeView {
                         && new_status == Status::Running
                         && self
                             .get_instance(&update.id)
-                            .is_some_and(|inst| inst.is_waiting_on_others())
+                            .is_some_and(|inst| inst.mark_ends_with_work())
                     {
                         self.end_wait_on_others(&update.id);
                     }

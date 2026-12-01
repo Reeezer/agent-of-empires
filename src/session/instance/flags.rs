@@ -3,6 +3,16 @@
 
 use super::*;
 
+/// A mark for a stage after the review ask: what the session waits on once a reviewer is set, the
+/// change is rolling out, or the user holds it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StageMark {
+    InReview,
+    RollingOut,
+    OnHold,
+}
+
 /// The MVP palette for the per-session color label. Kept deliberately small and status-oriented.
 pub const SESSION_COLORS: &[&str] = &["red", "amber", "green"];
 
@@ -201,27 +211,62 @@ impl Instance {
         self.favorited_at.is_some()
     }
 
-    /// Mark the session as waiting on a person's answer. Re-marking keeps the first time, so the
-    /// age on the row counts from when the user asked.
+    /// Replace the session's mark. Re-marking keeps the first time, so the age on the row counts
+    /// from when the user asked.
+    fn set_mark(&mut self, review: bool, done: bool, stage: Option<StageMark>) {
+        self.waiting_on_others_since.get_or_insert_with(Utc::now);
+        self.waiting_for_review = review;
+        self.marked_done = done;
+        self.stage_mark = stage;
+    }
+
+    /// Mark the session as waiting on a person's answer.
     pub fn wait_on_others(&mut self) {
-        self.waiting_on_others_since.get_or_insert_with(Utc::now);
-        self.waiting_for_review = false;
+        self.set_mark(false, false, None);
     }
 
-    /// Mark the session as waiting for a review of its pull request.
+    /// Mark the session as waiting for a review of its pull request, which nobody has begun.
     pub fn wait_for_review(&mut self) {
-        self.waiting_on_others_since.get_or_insert_with(Utc::now);
-        self.waiting_for_review = true;
+        self.set_mark(true, false, None);
     }
 
+    /// Mark the session as being at a later stage than a review ask.
+    pub fn mark_stage(&mut self, stage: StageMark) {
+        self.set_mark(false, false, Some(stage));
+    }
+
+    /// Mark the session as finished with nothing owed. It shares the wait's timestamp, so whatever
+    /// ends a wait ends this; archiving is a separate act of the user's.
+    pub fn mark_done(&mut self) {
+        self.set_mark(false, true, None);
+    }
+
+    /// Clear the wait, stage or done mark.
     pub fn stop_waiting_on_others(&mut self) {
         self.waiting_on_others_since = None;
         self.waiting_for_review = false;
+        self.marked_done = false;
+        self.stage_mark = None;
     }
 
-    /// Waiting on a person or a review.
+    /// Whether the agent being prompted or working again ends the mark. A hold stays until the
+    /// user lifts it.
+    pub fn mark_ends_with_work(&self) -> bool {
+        self.waiting_on_others_since.is_some() && self.stage_mark != Some(StageMark::OnHold)
+    }
+
+    /// Waiting on a person, a review or a later stage.
     pub fn is_waiting_on_others(&self) -> bool {
-        self.waiting_on_others_since.is_some()
+        self.waiting_on_others_since.is_some() && !self.marked_done
+    }
+
+    /// The plain wait for a person's answer, with no review or stage.
+    pub fn is_plain_wait(&self) -> bool {
+        self.is_waiting_on_others() && !self.waiting_for_review && self.stage_mark.is_none()
+    }
+
+    pub fn is_marked_done(&self) -> bool {
+        self.waiting_on_others_since.is_some() && self.marked_done
     }
 
     pub fn is_waiting_for_review(&self) -> bool {
@@ -639,6 +684,31 @@ mod tests {
             inst.waiting_on_others_since, since,
             "switching keeps the time"
         );
+
+        for stage in [
+            StageMark::InReview,
+            StageMark::RollingOut,
+            StageMark::OnHold,
+        ] {
+            inst.mark_stage(stage);
+            assert!(inst.is_waiting_on_others() && !inst.is_waiting_for_review());
+            assert!(!inst.is_plain_wait() && !inst.is_marked_done());
+            assert_eq!(
+                inst.waiting_on_others_since, since,
+                "{stage:?} keeps the time"
+            );
+            assert_eq!(
+                inst.mark_ends_with_work(),
+                stage != StageMark::OnHold,
+                "{stage:?}"
+            );
+        }
+        inst.mark_done();
+        assert_eq!(inst.stage_mark, None, "done replaces a stage");
+
+        inst.mark_stage(StageMark::InReview);
+        inst.wait_for_review();
+        assert_eq!(inst.stage_mark, None, "a review ask replaces a stage");
 
         inst.wait_for_review();
         inst.stop_waiting_on_others();

@@ -61,6 +61,8 @@ pub enum ActionId {
     ToggleWaitingOnOthers,
     /// As [`Self::ToggleWaitingOnOthers`], for a pull request review.
     ToggleWaitingForReview,
+    /// Mark or unmark the selected session as done: finished, nothing owed. Not an archive. Palette-only.
+    ToggleDone,
     /// Toggle the selected session's unread marker. Gated behind
     /// `session.unread_indicator` (on by default); a no-op when disabled.
     ToggleUnread,
@@ -521,6 +523,18 @@ pub static BINDINGS: &[Binding] = &[
         palette: Some(PaletteMeta {
             title: "Toggle waiting on others",
             keywords: &["slack", "reply", "blocked", "asked", "review", "ci"],
+            group: PaletteGroup::Actions,
+        }),
+    },
+    Binding {
+        id: ActionId::ToggleDone,
+        non_strict: &[],
+        strict: &[],
+        context: Context::Always,
+        help: None,
+        palette: Some(PaletteMeta {
+            title: "Toggle done",
+            keywords: &["finished", "complete", "close", "nothing left"],
             group: PaletteGroup::Actions,
         }),
     },
@@ -1187,6 +1201,7 @@ pub fn palette_id(id: ActionId) -> &'static str {
         ActionId::ToggleSnooze => "snooze",
         ActionId::ToggleWaitingOnOthers => "waiting-on-others",
         ActionId::ToggleWaitingForReview => "waiting-for-review",
+        ActionId::ToggleDone => "done",
         ActionId::ToggleUnread => "toggle-unread",
         ActionId::TogglePreviewInfo => "toggle-preview-info",
         ActionId::ToggleSplitTerminal => "toggle-split-terminal",

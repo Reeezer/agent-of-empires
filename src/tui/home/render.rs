@@ -45,6 +45,7 @@ fn compose_list_title(
     match group_by {
         GroupByMode::Project => suffix.push_str(" · project"),
         GroupByMode::Org => suffix.push_str(" · org"),
+        GroupByMode::State => suffix.push_str(" · state"),
         GroupByMode::Manual => {}
     }
     if sort_order != SortOrder::default() {
@@ -1801,23 +1802,14 @@ impl HomeView {
                                 && !inst.is_archived()
                                 && !inst.is_snoozed()
                                 && matches!(inst.status, Status::Idle | Status::Unknown);
-                            // A resting row the user marked as waiting on others needs no one yet.
-                            let on_others = !is_shown_dormant
-                                && !unread_resting
-                                && inst.is_waiting_on_others()
-                                && matches!(inst.status, Status::Idle | Status::Unknown);
                             // A stopped agent waiting on a command or monitor it started
-                            // waits on that, not on the user. A working agent stays green.
+                            // waits on that, not on the user, whichever folder its mark files
+                            // it under. A working agent stays green.
                             let background = !is_shown_dormant
                                 && !unread_resting
-                                && !on_others
                                 && self.background.is_watching(inst);
                             let color = if background {
                                 theme.favorite
-                            } else if on_others && inst.is_waiting_for_review() {
-                                theme.waiting_for_review
-                            } else if on_others {
-                                theme.waiting_on_others
                             } else if is_shown_dormant && !unread_resting {
                                 theme.dormant()
                             } else {

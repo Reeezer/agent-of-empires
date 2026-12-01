@@ -66,7 +66,7 @@ pub(crate) const SESSION_IDENTITY_EXTENSION: &str =
     include_str!("../../../assets/session/aoe-session-id.js");
 
 pub(crate) use accessors::resolved_agent_for;
-pub use flags::{is_valid_session_color, SessionBucket, StartBlocked, SESSION_COLORS};
+pub use flags::{is_valid_session_color, SessionBucket, StageMark, StartBlocked, SESSION_COLORS};
 #[cfg(test)]
 pub(crate) use identity_sidecar::FAIL_PI_PATH_WRITES;
 pub(crate) use lifecycle::NEWER_GENERATION_BUSY_REASON;
@@ -206,12 +206,19 @@ pub struct Instance {
     pub favorited_at: Option<DateTime<Utc>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snoozed_until: Option<DateTime<Utc>>,
-    /// When the user marked this session as waiting on other people.
+    /// When the session was marked as waiting on other people, or as done.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting_on_others_since: Option<DateTime<Utc>>,
     /// Kind of that wait: for a pull request review rather than a person's answer.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waiting_for_review: bool,
+    /// Kind of that mark: finished, nothing owed, rather than a wait. Not archived: the row stays live.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub marked_done: bool,
+    /// Kind of that mark when it is a later stage than a review ask: the review is under way, the
+    /// change is rolling out, or the user put the session on hold.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage_mark: Option<StageMark>,
     /// Set on the dashboard's sort copy while the session waits on a command it started, which
     /// only the dashboard can see; never persisted.
     #[serde(skip)]

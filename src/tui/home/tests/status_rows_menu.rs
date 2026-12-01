@@ -1,6 +1,7 @@
 //! Status updates, row decoration, and the context menu.
 
 use super::*;
+use crate::session::StageMark;
 
 // -- apply_one_status_update -------------------------------------------------
 //
@@ -1030,6 +1031,100 @@ fn toggle_waiting_on_others_moves_the_row_in_attention_sort() {
     assert_eq!(session_titles(&env.view), ["asked", "needs-me", "running"]);
 }
 
+/// Under State grouping each session sits in the folder its status and marks give it, every
+/// folder exists in a fixed order, and an archived session is not Done but stays in the Archived section.
+#[test]
+#[serial]
+fn state_grouping_files_each_session_in_its_folder() {
+    let mut finished = instance_with_status("finished", "/tmp/finished", Status::Idle);
+    finished.mark_done();
+    let mut shelved = instance_with_status("shelved", "/tmp/shelved", Status::Idle);
+    shelved.archive();
+    let mut asked = instance_with_status("asked", "/tmp/asked", Status::Idle);
+    asked.wait_on_others();
+    let mut marked = [
+        ("requested", None),
+        ("reviewing", Some(StageMark::InReview)),
+        ("deploying", Some(StageMark::RollingOut)),
+        ("held", Some(StageMark::OnHold)),
+    ]
+    .map(|(title, stage)| {
+        let mut inst = instance_with_status(title, &format!("/tmp/{title}"), Status::Idle);
+        match stage {
+            Some(stage) => inst.mark_stage(stage),
+            None => inst.wait_for_review(),
+        }
+        inst
+    })
+    .into_iter();
+    let instances = [
+        instance_with_status("needs-me", "/tmp/needs-me", Status::Idle),
+        asked,
+        marked.next().unwrap(),
+        marked.next().unwrap(),
+        marked.next().unwrap(),
+        marked.next().unwrap(),
+        instance_with_status("running", "/tmp/running", Status::Running),
+        instance_with_status("watcher", "/tmp/watcher", Status::Idle),
+        instance_with_status("broken", "/tmp/broken", Status::Error),
+        finished,
+        shelved,
+    ];
+    let mut env = seeded_env(test_home(), &instances, false);
+    let watcher = id_of(&env.view, "watcher");
+    env.view.background.seed_for_test(&watcher, true);
+    env.view.group_by = crate::session::config::GroupByMode::State;
+    env.view.sort_order = crate::session::config::SortOrder::Attention;
+    env.view.rebuild_flat_items();
+
+    let mut folders: Vec<(String, Vec<String>)> = Vec::new();
+    for item in &env.view.flat_items {
+        match item {
+            Item::Group { name, depth: 0, .. } => folders.push((name.clone(), Vec::new())),
+            Item::Group { .. } => {}
+            Item::Session { id, .. } => {
+                let title = env.view.get_instance(id).unwrap().title.clone();
+                folders.last_mut().unwrap().1.push(title);
+            }
+        }
+    }
+    let of = |name: &str| {
+        folders
+            .iter()
+            .find(|(n, _)| n == name)
+            .unwrap_or_else(|| panic!("no folder {name}: {folders:?}"))
+            .1
+            .clone()
+    };
+    assert_eq!(of("Problem"), ["broken"]);
+    assert_eq!(of("Needs you"), ["needs-me"]);
+    assert_eq!(of("Working"), ["running"]);
+    assert_eq!(of("Watching"), ["watcher"]);
+    assert_eq!(of("Waiting on others"), ["asked"]);
+    assert_eq!(of("Waiting for review"), ["requested"]);
+    assert_eq!(of("In review"), ["reviewing"]);
+    assert_eq!(of("Rolling out"), ["deploying"]);
+    assert_eq!(of("On hold"), ["held"]);
+    assert_eq!(of("Done"), ["finished"]);
+    let order: Vec<_> = folders.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(
+        order,
+        [
+            "Problem",
+            "Needs you",
+            "Working",
+            "Watching",
+            "Waiting on others",
+            "Waiting for review",
+            "In review",
+            "Rolling out",
+            "On hold",
+            "Done",
+            "Archived"
+        ]
+    );
+}
+
 /// Attention-sorted view of `instances` in manual grouping.
 fn attention_view(instances: &[Instance]) -> TestEnv {
     let mut env = seeded_env(test_home(), instances, false);
@@ -1070,6 +1165,61 @@ fn working_again_ends_the_wait_on_others() {
     assert!(!waiting(&env), "working again ends it");
     env.view.reload().unwrap();
     assert!(!waiting(&env), "and the end is saved");
+}
+
+/// A done mark ends like a wait: when the agent works again, and the palette toggle sets and clears it
+/// without touching an archive.
+#[test]
+#[serial]
+fn the_done_mark_ends_when_the_agent_works_again() {
+    use crate::tui::status_poller::IdleIntent;
+    let mut env = attention_view(&[instance_with_status(
+        "shipped",
+        "/tmp/shipped",
+        Status::Idle,
+    )]);
+    let id = id_of(&env.view, "shipped");
+    env.view.selected_session = Some(id.clone());
+    let done = |env: &TestEnv| env.view.get_instance(&id).unwrap().is_marked_done();
+
+    env.view.toggle_done_at_cursor().unwrap();
+    assert!(done(&env), "the toggle marks it");
+    env.view.toggle_done_at_cursor().unwrap();
+    assert!(!done(&env), "and clears it");
+
+    env.view.toggle_done_at_cursor().unwrap();
+    env.view
+        .apply_one_status_update(status_update(&id, Status::Idle, IdleIntent::Keep));
+    assert!(done(&env), "resting keeps the mark");
+    env.view
+        .apply_one_status_update(status_update(&id, Status::Running, IdleIntent::Keep));
+    assert!(!done(&env), "working again ends it");
+    assert!(!env.view.get_instance(&id).unwrap().is_archived());
+}
+
+/// A hold stays when the agent works again, and a review stage ends like a wait.
+#[test]
+#[serial]
+fn a_hold_stays_when_the_agent_works_again() {
+    use crate::tui::status_poller::IdleIntent;
+    let mut env = attention_view(&[
+        instance_with_status("held", "/tmp/held", Status::Idle),
+        instance_with_status("reviewing", "/tmp/reviewing", Status::Idle),
+    ]);
+    let (held, reviewing) = (id_of(&env.view, "held"), id_of(&env.view, "reviewing"));
+    env.view
+        .apply_user_action(&held, |inst| inst.mark_stage(StageMark::OnHold))
+        .unwrap();
+    env.view
+        .apply_user_action(&reviewing, |inst| inst.mark_stage(StageMark::InReview))
+        .unwrap();
+    for id in [&held, &reviewing] {
+        env.view
+            .apply_one_status_update(status_update(id, Status::Running, IdleIntent::Keep));
+    }
+    let mark = |id: &str| env.view.get_instance(id).unwrap().stage_mark;
+    assert_eq!(mark(&held), Some(StageMark::OnHold));
+    assert_eq!(mark(&reviewing), None);
 }
 
 /// The identity hook's timestamp shows the user wrote to the agent after the mark, even when

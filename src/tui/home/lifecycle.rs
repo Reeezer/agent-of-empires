@@ -254,6 +254,7 @@ impl HomeView {
                         .collect()
                 })
                 .unwrap_or_default(),
+            state_group_collapsed: HashMap::new(),
             remote_owner_cache: std::cell::RefCell::new(HashMap::new()),
             registered_projects: Vec::new(),
             show_help: false,

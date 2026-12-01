@@ -36,6 +36,7 @@ This document contains the help content for the `aoe` command-line program.
 * [`aoe session wait-on`↴](#aoe-session-wait-on)
 * [`aoe session wait-review`↴](#aoe-session-wait-review)
 * [`aoe session wait-off`↴](#aoe-session-wait-off)
+* [`aoe session state`↴](#aoe-session-state)
 * [`aoe session color`↴](#aoe-session-color)
 * [`aoe session archive`↴](#aoe-session-archive)
 * [`aoe session unarchive`↴](#aoe-session-unarchive)
@@ -434,6 +435,7 @@ Manage session lifecycle (start, stop, attach, etc.)
 * `wait-on` — Mark a session as waiting on other people (a Slack reply, a review). The row gets its own glyph and the Attention sort files it below the sessions that need you. Intended for a running agent to flag its own session, e.g. `aoe session wait-on "$AOE_INSTANCE_ID"`
 * `wait-review` — Mark a session as waiting for a review of its pull request. Like `wait-on`, with its own color and its own place in the Attention sort, e.g. `aoe session wait-review "$AOE_INSTANCE_ID"`
 * `wait-off` — Clear the waiting-on-others or waiting-for-review mark on a session
+* `state` — Move a session to a state folder of the State grouping: `needs-you`, `waiting` (on other people), `waiting-review` (asked, nobody has begun), `in-review` (a reviewer is set or has looked), `rolling-out` (merge queue or deploy), `on-hold` or `done` (finished; not the same as `archive`, which stays yours). It sets the mark that places the session there. A mark ends when the agent is prompted or works again, except a hold, which stays until you clear it with `needs-you`. The other folders (problem, working, watching) follow what the session is doing. For a running agent to flag its own session, e.g. `aoe session state "$AOE_INSTANCE_ID" waiting`
 * `color` — Set (or clear) a per-session color label, rendered as a colored dot in the web sidebar for at-a-glance status signaling. Intended for a running agent to flag its own state, e.g. `aoe session color $(aoe session current -q) red`. Colors: `red` (needs attention), `amber` (working), `green` (done); `none` clears it
 * `archive` — Archive a session: sink it in the Attention sort and tear down its tmux sessions. Worktree, branch, container preserved. `--no-kill` skips tmux teardown. See #1868
 * `unarchive` — Unarchive a session (restores it to its tier in the Attention sort)
@@ -721,6 +723,19 @@ Clear the waiting-on-others or waiting-for-review mark on a session
 ###### **Arguments:**
 
 * `<IDENTIFIER>` — Session ID or title
+
+
+
+## `aoe session state`
+
+Move a session to a state folder of the State grouping: `needs-you`, `waiting` (on other people), `waiting-review` (asked, nobody has begun), `in-review` (a reviewer is set or has looked), `rolling-out` (merge queue or deploy), `on-hold` or `done` (finished; not the same as `archive`, which stays yours). It sets the mark that places the session there. A mark ends when the agent is prompted or works again, except a hold, which stays until you clear it with `needs-you`. The other folders (problem, working, watching) follow what the session is doing. For a running agent to flag its own session, e.g. `aoe session state "$AOE_INSTANCE_ID" waiting`
+
+**Usage:** `aoe session state <IDENTIFIER> <STATE>`
+
+###### **Arguments:**
+
+* `<IDENTIFIER>` — Session ID or title
+* `<STATE>` — `needs-you`, `waiting`, `waiting-review`, `in-review`, `rolling-out`, `on-hold` or `done`
 
 
 

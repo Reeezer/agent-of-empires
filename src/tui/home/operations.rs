@@ -1828,6 +1828,27 @@ impl HomeView {
         self.toggle_wait_at_cursor(true)
     }
 
+    /// Mark the cursor session done, or clear the mark when it already is. The row moves on the
+    /// rebuild; archiving stays a separate action.
+    pub(super) fn toggle_done_at_cursor(&mut self) -> anyhow::Result<()> {
+        let Some(id) = self.selected_session.clone() else {
+            return Ok(());
+        };
+        let Some(inst) = self.instances.get(&id) else {
+            return Ok(());
+        };
+        let message = if inst.is_marked_done() {
+            self.apply_user_action(&id, |inst| inst.stop_waiting_on_others())?;
+            "No longer done"
+        } else {
+            self.apply_user_action(&id, |inst| inst.mark_done())?;
+            "Marked done"
+        };
+        self.rebuild_flat_items_keeping_cursor();
+        self.flash_status(message.to_string());
+        Ok(())
+    }
+
     /// Clear the cursor session's wait when it already has this kind, otherwise set it with this
     /// kind. The sort moves the row on the rebuild, so the flash is the feedback.
     fn toggle_wait_at_cursor(&mut self, review: bool) -> anyhow::Result<()> {
@@ -1838,7 +1859,12 @@ impl HomeView {
             return Ok(());
         };
         let label = if review { "for review" } else { "on others" };
-        let message = if inst.is_waiting_on_others() && inst.is_waiting_for_review() == review {
+        let same_kind = if review {
+            inst.is_waiting_for_review()
+        } else {
+            inst.is_plain_wait()
+        };
+        let message = if same_kind {
             self.apply_user_action(&id, |inst| inst.stop_waiting_on_others())?;
             format!("No longer waiting {label}")
         } else {
@@ -2289,6 +2315,18 @@ impl HomeView {
                         .is_none_or(|p| &i.source_profile == p)
                 })
                 .filter(|i| self.org_group_key(i) == group_path)
+                .map(|i| i.id.clone())
+                .collect(),
+            crate::session::config::GroupByMode::State => self
+                .instances
+                .values()
+                .filter(|i| !i.is_archived() && !i.is_trashed())
+                .filter(|i| {
+                    self.active_profile
+                        .as_ref()
+                        .is_none_or(|p| &i.source_profile == p)
+                })
+                .filter(|i| self.state_group_key(i) == group_path)
                 .map(|i| i.id.clone())
                 .collect(),
             // Manual groups nest, so a session belongs when its path matches exactly or

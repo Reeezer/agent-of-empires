@@ -6,7 +6,7 @@ use std::cmp::Reverse;
 use std::collections::HashMap;
 
 use super::config::SortOrder;
-use super::Instance;
+use super::{Instance, StageMark};
 
 /// Sentinel path used by the synthetic "Archived" sidebar section.
 pub const ARCHIVED_SECTION_PATH: &str = "__aoe_archived_section__";
@@ -600,21 +600,28 @@ fn last_activity_group_key(
 
 /// Priority tier for the Attention sort.
 fn attention_tier(inst: &Instance) -> u8 {
-    use crate::session::Status::*;
     if inst.is_archived() || inst.is_snoozed() || inst.is_trashed() || inst.pane_dead_observed {
         // Tier 99 sinks: archived and snoozed (snoozed = temporary archive, wakes automatically
         // when timer expires).
         return 99;
     }
+    live_tier(inst)
+}
+
+/// The tier a session has by its status and marks alone, as if it were neither archived nor snoozed.
+pub(super) fn live_tier(inst: &Instance) -> u8 {
+    use crate::session::Status::*;
     match inst.status {
         Waiting => 0, // agent paused, needs human input, TOP priority
         Error => 1,   // broken, needs attention
-        Idle | Unknown if inst.is_waiting_for_review() => 5, // the user is waiting for a review
+        Idle | Unknown if inst.stage_mark == Some(StageMark::OnHold) => 8, // held, sinks with the dormant rows
+        Idle | Unknown if inst.is_waiting_for_review() || inst.stage_mark.is_some() => 5, // the user is waiting on a review or a rollout
         Idle | Unknown if inst.is_waiting_on_others() => 4, // the user is waiting on a person
-        Idle | Running if inst.waiting_on_background => 6, // waiting on a command it started
-        Idle => 2,    // turn complete, ready for next prompt
-        Unknown => 3, // status undetermined, glance warranted
-        Running => 7, // actively working, leave alone
+        Idle | Unknown if inst.is_marked_done() => 8,       // finished, sinks with the dormant rows
+        Idle | Running if inst.waiting_on_background => 6,  // waiting on a command it started
+        Idle => 2,                                          // turn complete, ready for next prompt
+        Unknown => 3,                                       // status undetermined, glance warranted
+        Running => 7,                                       // actively working, leave alone
         Stopped => 8, // dormant, sinks below running so the TUI shows live sessions first
         Starting | Creating | Deleting => 9, // transient, sink to bottom
     }
@@ -1522,6 +1529,23 @@ mod tests {
             let mut both = marked("both", status, true);
             both.waiting_on_background = true;
             assert_eq!(attention_tier(&both), tier, "{status:?}");
+        }
+
+        // A review under way or a rollout waits with the review ask. A hold sinks with the done rows.
+        for (stage, tier) in [
+            (StageMark::InReview, 5),
+            (StageMark::RollingOut, 5),
+            (StageMark::OnHold, 8),
+        ] {
+            for (status, want) in [
+                (Status::Idle, tier),
+                (Status::Waiting, 0),
+                (Status::Running, 7),
+            ] {
+                let mut inst = with_status("s", "", status);
+                inst.mark_stage(stage);
+                assert_eq!(attention_tier(&inst), want, "{stage:?} {status:?}");
+            }
         }
 
         let mut archived = marked("archived", Status::Idle, true);

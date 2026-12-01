@@ -6,8 +6,8 @@ use serde::Serialize;
 use std::collections::HashSet;
 
 use crate::session::{
-    acquire_session_identity_lock, duplicate_session_error, is_duplicate_session, GroupTree,
-    Instance, LifecycleOperation, ResumeIntent, StartOutcome, Storage,
+    acquire_session_identity_lock, duplicate_session_error, is_duplicate_session, AgentState,
+    GroupTree, Instance, LifecycleOperation, ResumeIntent, StartOutcome, Storage,
 };
 
 #[derive(Subcommand)]
@@ -89,6 +89,18 @@ pub enum SessionCommands {
 
     /// Clear the waiting-on-others or waiting-for-review mark on a session.
     WaitOff(SessionIdArgs),
+
+    /// Move a session to a state folder of the State grouping: `needs-you`,
+    /// `waiting` (on other people), `waiting-review` (asked, nobody has begun),
+    /// `in-review` (a reviewer is set or has looked), `rolling-out` (merge
+    /// queue or deploy), `on-hold` or `done` (finished; not the same as
+    /// `archive`, which stays yours). It sets the mark that places the session
+    /// there. A mark ends when the agent is prompted or works again, except a
+    /// hold, which stays until you clear it with `needs-you`. The other folders
+    /// (problem, working, watching) follow what the session is doing. For a
+    /// running agent to flag its own session, e.g.
+    /// `aoe session state "$AOE_INSTANCE_ID" waiting`.
+    State(StateArgs),
 
     /// Set (or clear) a per-session color label, rendered as a colored dot in
     /// the web sidebar for at-a-glance status signaling. Intended for a
@@ -358,6 +370,14 @@ pub struct SetColorArgs {
     pub color: String,
 }
 
+#[derive(Args)]
+pub struct StateArgs {
+    /// Session ID or title
+    pub identifier: String,
+    /// `needs-you`, `waiting`, `waiting-review`, `in-review`, `rolling-out`, `on-hold` or `done`
+    pub state: String,
+}
+
 #[derive(Serialize)]
 struct SessionDetails {
     id: String,
@@ -368,6 +388,9 @@ struct SessionDetails {
     command: String,
     status: String,
     state: &'static str,
+    /// The state folder as `aoe session state` spells it. The CLI cannot see a command the agent
+    /// started, so it never reads `watching`.
+    folder: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     trashed_at: Option<chrono::DateTime<chrono::Utc>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -393,6 +416,7 @@ fn session_details(inst: &Instance, profile: &str) -> SessionDetails {
         command: inst.command.clone(),
         status: format!("{:?}", inst.status).to_lowercase(),
         state: inst.effective_bucket().as_str(),
+        folder: inst.agent_state().cli_name(),
         trashed_at: inst.trashed_at,
         archived_at: inst.archived_at,
         snoozed_until: inst.active_snoozed_until(),
@@ -447,6 +471,7 @@ pub async fn run(profile: &str, command: SessionCommands) -> Result<()> {
             )
             .await
         }
+        SessionCommands::State(args) => set_state(profile, args).await,
         SessionCommands::Color(args) => set_color_session(profile, args).await,
         SessionCommands::Archive(args) => archive_session(profile, args).await,
         SessionCommands::Unarchive(args) => {
@@ -474,6 +499,31 @@ async fn mark_session(
         })
     })?;
     println!("{verb}: {title}");
+    Ok(())
+}
+
+async fn set_state(profile: &str, args: StateArgs) -> Result<()> {
+    let state = AgentState::parse(&args.state).with_context(|| {
+        let names: Vec<_> = AgentState::ALL
+            .iter()
+            .filter(|s| s.settable())
+            .map(|s| s.cli_name())
+            .collect();
+        format!(
+            "unknown state {:?}; expected one of: {}",
+            args.state,
+            names.join(", ")
+        )
+    })?;
+    let storage = Storage::open_unwatched(profile)?;
+    let title = storage.update(|instances, _groups| {
+        super::patch_instance(instances, &args.identifier, |inst| {
+            inst.set_agent_state(state)
+                .map_err(|e| anyhow::anyhow!(e))?;
+            Ok(inst.title.clone())
+        })
+    })?;
+    println!("{}: {title}", state.label());
     Ok(())
 }
 
@@ -1535,6 +1585,7 @@ async fn show_session(profile: &str, args: ShowArgs) -> Result<()> {
         println!("  Tool:    {}", inst.tool);
         println!("  Command: {}", inst.command);
         println!("  Status:  {:?}", inst.status);
+        println!("  Folder:  {}", inst.agent_state().label());
         if let Some(at) = inst.trashed_at.or(inst.archived_at) {
             println!(
                 "  State:   {} ({})",

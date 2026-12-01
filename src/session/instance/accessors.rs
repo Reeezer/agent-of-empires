@@ -33,6 +33,8 @@ impl Instance {
             snoozed_until: None,
             waiting_on_others_since: None,
             waiting_for_review: false,
+            marked_done: false,
+            stage_mark: None,
             waiting_on_background: false,
             unread: false,
             idle_dormant_since: None,

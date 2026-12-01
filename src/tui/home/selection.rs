@@ -100,6 +100,7 @@ impl HomeView {
         let group_path = match self.group_by {
             GroupByMode::Project => Some(project_group_key(inst)),
             GroupByMode::Org => Some(self.org_group_key(inst)),
+            GroupByMode::State => Some(self.state_group_key(inst).to_string()),
             GroupByMode::Manual => Some(inst.group_path.clone()).filter(|p| !p.is_empty()),
         };
         self.selected_session = Some(session_id.to_string());
@@ -112,6 +113,9 @@ impl HomeView {
                 }
                 GroupByMode::Org => {
                     self.org_group_collapsed.insert(gpath, false);
+                }
+                GroupByMode::State => {
+                    self.state_group_collapsed.insert(gpath, false);
                 }
                 GroupByMode::Manual => {
                     if let Some(tree) = self.group_trees.get_mut(&target_profile) {

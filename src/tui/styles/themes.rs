@@ -87,11 +87,10 @@ pub struct Theme {
     /// inherits that theme's own `accent`, like `unread`.
     #[serde(with = "hex_color")]
     pub favorite: Color,
-    /// Color of a row the user marked as waiting on other people, kept apart from every
-    /// other status color so the state reads at a glance.
+    /// Not drawn by the terminal list, where the State folders say it. Kept so existing themes load.
     #[serde(with = "hex_color")]
     pub waiting_on_others: Color,
-    /// Color of a row the user marked as waiting for a pull request review.
+    /// Not drawn by the terminal list, where the State folders say it. Kept so existing themes load.
     #[serde(with = "hex_color")]
     pub waiting_for_review: Color,
     #[serde(with = "hex_color")]

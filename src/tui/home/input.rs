@@ -1163,6 +1163,7 @@ impl HomeView {
         let (title, scope) = match self.group_by {
             crate::session::config::GroupByMode::Project => ("Archive project", "project"),
             crate::session::config::GroupByMode::Org => ("Archive org", "org"),
+            crate::session::config::GroupByMode::State => ("Archive state", "state"),
             crate::session::config::GroupByMode::Manual => ("Archive group", "group"),
         };
         let noun = if count == 1 { "session" } else { "sessions" };
@@ -2875,6 +2876,11 @@ impl HomeView {
                     tracing::error!("toggle_waiting_on_others_at_cursor failed: {}", e);
                 }
             }
+            ActionId::ToggleDone => {
+                if let Err(e) = self.toggle_done_at_cursor() {
+                    tracing::error!("toggle_done_at_cursor failed: {}", e);
+                }
+            }
             ActionId::ToggleWaitingForReview => {
                 if let Err(e) = self.toggle_waiting_for_review_at_cursor() {
                     tracing::error!("toggle_waiting_for_review_at_cursor failed: {}", e);
@@ -3291,7 +3297,7 @@ impl HomeView {
             .values()
             .find(|inst| match self.group_by {
                 GroupByMode::Project => super::project_group_key(inst) == group_path,
-                GroupByMode::Org => false,
+                GroupByMode::Org | GroupByMode::State => false,
                 GroupByMode::Manual => {
                     inst.group_path == group_path
                         || inst.group_path.starts_with(&format!("{group_path}/"))
@@ -4292,6 +4298,7 @@ impl HomeView {
             GroupByMode::Manual => return None,
             GroupByMode::Project => "Project",
             GroupByMode::Org => "Org",
+            GroupByMode::State => "State",
         };
         let toggle = if self.strict_hotkeys { "Ctrl+G" } else { "'g'" };
         Some((
@@ -4331,6 +4338,17 @@ impl HomeView {
                 .insert(path.to_string(), !collapsed);
             self.rebuild_flat_items();
             self.save_org_group_collapsed();
+            return;
+        }
+        if self.group_by == GroupByMode::State {
+            let collapsed = self
+                .state_group_collapsed
+                .get(path)
+                .copied()
+                .unwrap_or(false);
+            self.state_group_collapsed
+                .insert(path.to_string(), !collapsed);
+            self.rebuild_flat_items();
             return;
         }
         // Route to the correct profile's GroupTree

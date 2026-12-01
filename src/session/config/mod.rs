@@ -799,6 +799,8 @@ pub enum GroupByMode {
     Manual,
     Project,
     Org,
+    /// One folder per [`AgentState`](crate::session::AgentState).
+    State,
 }
 
 impl GroupByMode {
@@ -806,7 +808,8 @@ impl GroupByMode {
         match self {
             GroupByMode::Manual => GroupByMode::Project,
             GroupByMode::Project => GroupByMode::Org,
-            GroupByMode::Org => GroupByMode::Manual,
+            GroupByMode::Org => GroupByMode::State,
+            GroupByMode::State => GroupByMode::Manual,
         }
     }
 
@@ -815,6 +818,7 @@ impl GroupByMode {
             GroupByMode::Manual => "Manual",
             GroupByMode::Project => "Project",
             GroupByMode::Org => "Org",
+            GroupByMode::State => "State",
         }
     }
 
@@ -824,6 +828,7 @@ impl GroupByMode {
             GroupByMode::Manual => 'm',
             GroupByMode::Project => 'p',
             GroupByMode::Org => 'g',
+            GroupByMode::State => 's',
         }
     }
 }

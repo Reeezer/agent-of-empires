@@ -318,6 +318,8 @@ impl Instance {
             &pre.waiting_for_review,
             &post.waiting_for_review,
         );
+        splice(&mut self.marked_done, &pre.marked_done, &post.marked_done);
+        splice(&mut self.stage_mark, &pre.stage_mark, &post.stage_mark);
         splice(&mut self.pinned_at, &pre.pinned_at, &post.pinned_at);
         splice(&mut self.trashed_at, &pre.trashed_at, &post.trashed_at);
         splice(

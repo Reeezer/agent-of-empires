@@ -12,6 +12,7 @@ A small personal fork of [Agent of Empires](https://github.com/agent-of-empires/
 - Keep your Claude Code and Codex sessions in one terminal dashboard.
 - See estimated API costs and context usage beside each session.
 - Tell when Claude or Codex is waiting on background work.
+- Group sessions by what they need from you: Needs you, Waiting on others, In review, Working and Done.
 - Switch between projects and branches. Sessions keep running when you close the dashboard.
 
 ## 📦 Installation
@@ -39,6 +40,7 @@ For a new official AoE release, ask Claude Code or Codex in this repository: "Up
 - Read `$4.32 (+$1.25) 46%` as the session's estimated API cost, the part spent since midnight, and context usage. Costs refresh every 15 seconds; `?` means unavailable, and `aoe logs` says why.
 - The letter and arrow after them show the model: `A` is Anthropic and `O` is OpenAI; `↑` is the top class, `↗` strong, `→` medium and `↘` low. They follow `/model` and each new reply within a few seconds.
 - A spinning icon in the favorite color means the agent stopped to wait on background work. A working agent stays green.
+- Press `g` and pick State to group sessions into Problem, Needs you, Working, Watching, Waiting on others, Waiting for review, In review, Rolling out, On hold and Done, always in that order. Rows move by themselves as the agent errors, works, waits on a command it started or stops. Move one by hand with `aoe session state <session> needs-you|waiting|waiting-review|in-review|rolling-out|on-hold|done`, or from the command palette; a mark ends when the agent works again, except a hold, which stays until you clear it. Done is not archive: archiving stays yours and keeps its own shelf.
 - Press `?` for all shortcuts.
 
 Cost estimates are equivalent API spend, including for subscription accounts. Context percentages are estimates based on the model and the latest reply or compaction.

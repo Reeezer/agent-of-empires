@@ -21,6 +21,26 @@ fn shown_in_groups(pool: Vec<Instance>, hide_stopped: bool) -> Vec<Instance> {
         .collect()
 }
 
+/// The state folders in their fixed order, whatever the sort: each top-level group with its rows
+/// is one block, and the trash shelf, which is no state, stays last.
+fn in_state_order(items: Vec<Item>) -> Vec<Item> {
+    let mut blocks: Vec<Vec<Item>> = Vec::new();
+    for item in items {
+        match (&item, blocks.last_mut()) {
+            (Item::Group { depth: 0, .. }, _) | (_, None) => blocks.push(vec![item]),
+            (_, Some(block)) => block.push(item),
+        }
+    }
+    blocks.sort_by_key(|block| match &block[0] {
+        Item::Group { path, .. } => crate::session::AgentState::ALL
+            .iter()
+            .position(|s| s.label() == path)
+            .unwrap_or(usize::MAX),
+        Item::Session { .. } => usize::MAX,
+    });
+    blocks.into_iter().flatten().collect()
+}
+
 /// Project-mode group key: the repo label, or the `SCRATCH_GROUP_PATH`
 /// sentinel so a real repo named `scratch` keeps its own identity.
 pub(super) fn project_group_key(inst: &Instance) -> String {
@@ -212,7 +232,7 @@ impl HomeView {
             GroupByMode::Manual => {
                 !inst.group_path.is_empty() && self.sort_order != SortOrder::Attention
             }
-            GroupByMode::Project | GroupByMode::Org => true,
+            GroupByMode::Project | GroupByMode::Org | GroupByMode::State => true,
         };
         grouped && !inst.is_archived() && !inst.is_trashed()
     }
@@ -246,6 +266,7 @@ impl HomeView {
         match self.group_by {
             GroupByMode::Project => return self.build_flat_items_by_project(hide_stopped),
             GroupByMode::Org => return self.build_flat_items_by_org(hide_stopped),
+            GroupByMode::State => return self.build_flat_items_by_state(hide_stopped),
             GroupByMode::Manual => {}
         }
 
@@ -380,6 +401,31 @@ impl HomeView {
     /// owners on different hosts never merge. Not the display name.
     pub(super) fn org_group_key(&self, inst: &Instance) -> String {
         self.resolve_org(inst).1
+    }
+
+    /// The folder `inst` sits in under the State grouping, with the dashboard's own view of its
+    /// background commands.
+    pub(super) fn state_group_key(&self, inst: &Instance) -> &'static str {
+        let mut probe = inst.clone();
+        probe.waiting_on_background = self.background.is_watching(inst);
+        probe.agent_state().label()
+    }
+
+    /// Every state folder is always seeded, so an empty one is still there to move into.
+    fn build_flat_items_by_state(&self, hide_stopped: bool) -> Vec<Item> {
+        let (grouped, tree_seed) =
+            self.regrouped_instances(|inst| inst.agent_state().label().to_string(), hide_stopped);
+        let folders: Vec<Group> = crate::session::AgentState::ALL
+            .iter()
+            .map(|s| Group::new(s.label(), s.label()))
+            .collect();
+        let items = self.flatten_derived_groups(
+            &grouped,
+            &tree_seed,
+            &folders,
+            &self.state_group_collapsed,
+        );
+        in_state_order(items)
     }
 
     fn build_flat_items_by_org(&self, hide_stopped: bool) -> Vec<Item> {
