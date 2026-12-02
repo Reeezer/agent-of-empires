@@ -120,7 +120,8 @@ jobs:
             perl-IPC-Cmd perl-Time-Piece perl-Digest-SHA
           # Node 22 via NodeSource. Node 22 requires glibc 2.28+, which is
           # exactly what manylinux_2_28 ships, so this resolves cleanly.
-          curl -fsSL https://rpm.nodesource.com/setup_22.x | bash -
+          dnf config-manager --add-repo https://rpm.nodesource.com/pub_22.x/nodistro/nodejs/x86_64
+          rpm --import https://rpm.nodesource.com/gpgkey/ns-operations-public.key
           dnf install -y nodejs
 
       - name: Setup Node.js (macOS)
