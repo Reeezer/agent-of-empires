@@ -9,6 +9,11 @@ FROM ${BASE_IMAGE}
 
 USER root
 
+ARG RUSTUP_INSTALLER_SHA256
+ARG UV_INSTALLER_SHA256
+ARG NVM_INSTALLER_SHA256
+ARG BUN_INSTALLER_SHA256
+
 RUN curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
     | dd of=/usr/share/keyrings/githubcli-archive-keyring.gpg \
     && chmod go+r /usr/share/keyrings/githubcli-archive-keyring.gpg \
@@ -21,14 +26,26 @@ RUN curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
 # Continue as root (base image sets IS_SANDBOX=1)
 WORKDIR /root
 
-RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+RUN test -n "$RUSTUP_INSTALLER_SHA256" \
+    && curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/install-rustup.sh \
+    && echo "$RUSTUP_INSTALLER_SHA256  /tmp/install-rustup.sh" | sha256sum --check --status \
+    && sh /tmp/install-rustup.sh -y \
+    && rm /tmp/install-rustup.sh
 ENV PATH="/root/.cargo/bin:${PATH}"
 
-RUN curl -LsSf https://astral.sh/uv/install.sh | sh
+RUN test -n "$UV_INSTALLER_SHA256" \
+    && curl -LsSf https://astral.sh/uv/install.sh -o /tmp/install-uv.sh \
+    && echo "$UV_INSTALLER_SHA256  /tmp/install-uv.sh" | sha256sum --check --status \
+    && sh /tmp/install-uv.sh \
+    && rm /tmp/install-uv.sh
 ENV PATH="/root/.local/bin:${PATH}"
 
 ENV NVM_DIR="/root/.nvm"
-RUN curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh | bash \
+RUN test -n "$NVM_INSTALLER_SHA256" \
+    && curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh -o /tmp/install-nvm.sh \
+    && echo "$NVM_INSTALLER_SHA256  /tmp/install-nvm.sh" | sha256sum --check --status \
+    && bash /tmp/install-nvm.sh \
+    && rm /tmp/install-nvm.sh \
     && . "$NVM_DIR/nvm.sh" \
     && nvm install --lts \
     && nvm alias default node \
@@ -40,7 +57,11 @@ RUN curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh | b
 
 # Install Bun (requires unzip)
 RUN apt-get update && apt-get install -y unzip && rm -rf /var/lib/apt/lists/* \
-    && curl -fsSL https://bun.sh/install | bash
+    && test -n "$BUN_INSTALLER_SHA256" \
+    && curl -fsSL https://bun.sh/install -o /tmp/install-bun.sh \
+    && echo "$BUN_INSTALLER_SHA256  /tmp/install-bun.sh" | sha256sum --check --status \
+    && bash /tmp/install-bun.sh \
+    && rm /tmp/install-bun.sh
 ENV PATH="/root/.bun/bin:${PATH}"
 
 # Add dev tool paths to profile.d so they're available in all shells (login and non-login)

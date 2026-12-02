@@ -365,8 +365,8 @@ async function handlePrompt(params, client) {
     title: "Reading shim file",
     kind: "read",
     status: "pending",
-    locations: [{ path: "/tmp/shim.txt" }],
-    rawInput: { path: "/tmp/shim.txt" },
+    locations: [{ path: `${process.cwd()}/shim.txt` }],
+    rawInput: { path: `${process.cwd()}/shim.txt` },
   });
   await pause();
 
@@ -437,8 +437,8 @@ async function handlePrompt(params, client) {
         title: "Modify shim config",
         kind: "edit",
         status: "pending",
-        locations: [{ path: "/tmp/shim-config.json" }],
-        rawInput: { path: "/tmp/shim-config.json", content: '{"x":1}' },
+        locations: [{ path: `${process.cwd()}/shim-config.json` }],
+        rawInput: { path: `${process.cwd()}/shim-config.json`, content: '{"x":1}' },
       },
       [
         { kind: "allow_once", name: "Allow once", optionId: "yes" },
