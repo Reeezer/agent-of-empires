@@ -34,7 +34,7 @@ RUN test -n "$RUSTUP_INSTALLER_SHA256" \
 ENV PATH="/root/.cargo/bin:${PATH}"
 
 RUN test -n "$UV_INSTALLER_SHA256" \
-    && curl -LsSf https://astral.sh/uv/install.sh -o /tmp/install-uv.sh \
+    && curl --proto '=https' -LsSf https://astral.sh/uv/install.sh -o /tmp/install-uv.sh \
     && echo "$UV_INSTALLER_SHA256  /tmp/install-uv.sh" | sha256sum --check --status \
     && sh /tmp/install-uv.sh \
     && rm /tmp/install-uv.sh
@@ -42,7 +42,7 @@ ENV PATH="/root/.local/bin:${PATH}"
 
 ENV NVM_DIR="/root/.nvm"
 RUN test -n "$NVM_INSTALLER_SHA256" \
-    && curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh -o /tmp/install-nvm.sh \
+    && curl --proto '=https' -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh -o /tmp/install-nvm.sh \
     && echo "$NVM_INSTALLER_SHA256  /tmp/install-nvm.sh" | sha256sum --check --status \
     && bash /tmp/install-nvm.sh \
     && rm /tmp/install-nvm.sh \
@@ -58,7 +58,7 @@ RUN test -n "$NVM_INSTALLER_SHA256" \
 # Install Bun (requires unzip)
 RUN apt-get update && apt-get install -y unzip && rm -rf /var/lib/apt/lists/* \
     && test -n "$BUN_INSTALLER_SHA256" \
-    && curl -fsSL https://bun.sh/install -o /tmp/install-bun.sh \
+    && curl --proto '=https' -fsSL https://bun.sh/install -o /tmp/install-bun.sh \
     && echo "$BUN_INSTALLER_SHA256  /tmp/install-bun.sh" | sha256sum --check --status \
     && bash /tmp/install-bun.sh \
     && rm /tmp/install-bun.sh

@@ -47,7 +47,7 @@ WORKDIR /root
 
 # Install Claude Code CLI (official installer)
 RUN test -n "$CLAUDE_INSTALLER_SHA256" \
-    && curl -fsSL https://claude.ai/install.sh -o /tmp/install-claude.sh \
+    && curl --proto '=https' -fsSL https://claude.ai/install.sh -o /tmp/install-claude.sh \
     && echo "$CLAUDE_INSTALLER_SHA256  /tmp/install-claude.sh" | sha256sum --check --status \
     && bash /tmp/install-claude.sh \
     && rm /tmp/install-claude.sh
@@ -62,7 +62,7 @@ RUN test -n "$OMP_INSTALLER_SHA256" \
 
 # Install OpenCode
 RUN test -n "$OPENCODE_INSTALLER_SHA256" \
-    && curl -fsSL https://opencode.ai/install -o /tmp/install-opencode.sh \
+    && curl --proto '=https' -fsSL https://opencode.ai/install -o /tmp/install-opencode.sh \
     && echo "$OPENCODE_INSTALLER_SHA256  /tmp/install-opencode.sh" | sha256sum --check --status \
     && bash /tmp/install-opencode.sh \
     && rm /tmp/install-opencode.sh
@@ -72,7 +72,7 @@ ENV PATH="/root/.opencode/bin:${PATH}"
 # --skip-setup avoids the interactive wizard; the FHS-style root install
 # places `hermes` at /usr/local/bin and leaves config under /root/.hermes.
 RUN test -n "$HERMES_INSTALLER_SHA256" \
-    && curl -fsSL https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh -o /tmp/install-hermes.sh \
+    && curl --proto '=https' -fsSL https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh -o /tmp/install-hermes.sh \
     && echo "$HERMES_INSTALLER_SHA256  /tmp/install-hermes.sh" | sha256sum --check --status \
     && bash /tmp/install-hermes.sh --skip-setup \
     && rm /tmp/install-hermes.sh
@@ -85,14 +85,14 @@ RUN npm install -g @google/gemini-cli
 
 # Install Antigravity CLI (Google)
 RUN test -n "$ANTIGRAVITY_INSTALLER_SHA256" \
-    && curl -fsSL https://antigravity.google/cli/install.sh -o /tmp/install-antigravity.sh \
+    && curl --proto '=https' -fsSL https://antigravity.google/cli/install.sh -o /tmp/install-antigravity.sh \
     && echo "$ANTIGRAVITY_INSTALLER_SHA256  /tmp/install-antigravity.sh" | sha256sum --check --status \
     && bash /tmp/install-antigravity.sh \
     && rm /tmp/install-antigravity.sh
 
 # Install Mistral Vibe
 RUN test -n "$VIBE_INSTALLER_SHA256" \
-    && curl -LsSf https://mistral.ai/vibe/install.sh -o /tmp/install-vibe.sh \
+    && curl --proto '=https' -LsSf https://mistral.ai/vibe/install.sh -o /tmp/install-vibe.sh \
     && echo "$VIBE_INSTALLER_SHA256  /tmp/install-vibe.sh" | sha256sum --check --status \
     && bash /tmp/install-vibe.sh \
     && rm /tmp/install-vibe.sh
@@ -100,7 +100,7 @@ ENV PATH="/root/.vibe/bin:${PATH}"
 
 # Install Cursor CLI
 RUN test -n "$CURSOR_INSTALLER_SHA256" \
-    && curl -fsSL https://cursor.com/install -o /tmp/install-cursor.sh \
+    && curl --proto '=https' -fsSL https://cursor.com/install -o /tmp/install-cursor.sh \
     && echo "$CURSOR_INSTALLER_SHA256  /tmp/install-cursor.sh" | sha256sum --check --status \
     && bash /tmp/install-cursor.sh \
     && rm /tmp/install-cursor.sh
@@ -115,7 +115,7 @@ RUN npm install -g @earendil-works/pi-coding-agent
 
 # Install Kiro CLI (AWS)
 RUN test -n "$KIRO_INSTALLER_SHA256" \
-    && curl -fsSL https://cli.kiro.dev/install -o /tmp/install-kiro.sh \
+    && curl --proto '=https' -fsSL https://cli.kiro.dev/install -o /tmp/install-kiro.sh \
     && echo "$KIRO_INSTALLER_SHA256  /tmp/install-kiro.sh" | sha256sum --check --status \
     && bash /tmp/install-kiro.sh \
     && rm /tmp/install-kiro.sh
@@ -129,7 +129,7 @@ RUN npm install -g @qwen-code/qwen-code
 # ~/.kimi-code/bin: the aoe sandbox bind-mounts the host's ~/.kimi-code
 # config over /root/.kimi-code, which would otherwise shadow the binary.
 RUN test -n "$KIMI_INSTALLER_SHA256" \
-    && curl -fsSL https://code.kimi.com/kimi-code/install.sh -o /tmp/install-kimi.sh \
+    && curl --proto '=https' -fsSL https://code.kimi.com/kimi-code/install.sh -o /tmp/install-kimi.sh \
     && echo "$KIMI_INSTALLER_SHA256  /tmp/install-kimi.sh" | sha256sum --check --status \
     && KIMI_INSTALL_DIR=/usr/local KIMI_NO_MODIFY_PATH=1 bash /tmp/install-kimi.sh \
     && rm /tmp/install-kimi.sh
@@ -138,7 +138,7 @@ RUN test -n "$KIMI_INSTALLER_SHA256" \
 # places its binary in ~/.local/bin, already on PATH above. The configuration
 # mount at /root/.prime/agent does not shadow the installation.
 RUN test -n "$PRIME_AGENT_INSTALLER_SHA256" \
-    && curl -fsSL https://app.primeintellect.ai/prime-agent/install.sh -o /tmp/install-prime-agent.sh \
+    && curl --proto '=https' -fsSL https://app.primeintellect.ai/prime-agent/install.sh -o /tmp/install-prime-agent.sh \
     && echo "$PRIME_AGENT_INSTALLER_SHA256  /tmp/install-prime-agent.sh" | sha256sum --check --status \
     && sh /tmp/install-prime-agent.sh \
     && command -v prime-agent \
